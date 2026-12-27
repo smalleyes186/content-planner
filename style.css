@@ -2,7 +2,6 @@
   color-scheme: light;
   --board: #234f40; --board-line: #3c6858; --ink: #20302a; --soft: #5c6b64;
   --paper: #fff; --page: #edf1ee; --line: #d5ddd8; --red: #b8322a; --chalk: #f6e58d;
-  --hour: 52px;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -45,28 +44,26 @@ main { max-width: 1240px; margin: 0 auto; padding: 20px; }
 .tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 16px; }
 .tools p { margin-right: auto; }
 
-/* 課表 */
+/* 月曆 */
 .sheet { background: var(--paper); border: 1px solid var(--board); border-radius: 6px; overflow: hidden; }
-.days, .grid { display: grid; grid-template-columns: 56px repeat(7, minmax(0, 1fr)); }
-.days { background: var(--board); color: #fff; }
-.dayhead { border: 0; border-left: 1px solid var(--board-line); background: none; color: inherit; padding: 8px 4px; text-align: center; line-height: 1.35; cursor: default; }
-.dayhead b { display: block; font-size: 17px; }
-.dayhead small { font-size: 13px; font-variant-numeric: tabular-nums; }
-.dayhead.today b { color: var(--chalk); }
-.dayhead.today b::after { content: "・今天"; font-size: 13px; }
-.hours div { height: var(--hour); padding: 2px 8px 0 0; text-align: right; font-size: 13px; color: var(--soft); border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
-.day { position: relative; border-left: 1px solid var(--line); }
-.day.today { background: #fbfaf0; }
-.slot { display: block; width: 100%; height: var(--hour); border: 0; border-top: 1px solid var(--line); background: none; color: transparent; padding: 0; }
-.hours div:first-child, .slot:first-child { border-top: 0; }
-button.slot:hover, button.slot:focus-visible { background: #e3ece7; color: var(--board); }
-div.slot { cursor: default; }
-.task { position: absolute; display: flex; gap: 5px; padding: 3px 5px; border-radius: 4px; overflow: hidden; background: var(--tint); border: 1px solid #fff; }
+.week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--line); }
+.week.head { background: var(--board); color: #fff; font-weight: 600; text-align: center; }
+.week.head span { padding: 8px 0; }
+.cell { background: var(--paper); min-height: 112px; display: flex; flex-direction: column; }
+.cell.off { background: var(--page); }
+.cell.today { background: #fbfaf0; }
+.date { display: flex; justify-content: space-between; align-items: center; min-height: 34px; width: 100%; padding: 3px 8px; border: 0; background: none; text-align: left; font-variant-numeric: tabular-nums; }
+.date:hover { background: #e3ece7; }
+.date small { font-size: 13px; color: var(--soft); }
+.date small.ok { color: var(--board); font-weight: 700; }
+.today .date b { background: var(--board); color: #fff; border-radius: 4px; padding: 0 7px; }
+.items { display: grid; gap: 3px; padding: 0 5px 6px; }
+.task { display: flex; gap: 6px; align-items: flex-start; padding: 3px 6px; border-radius: 4px; background: var(--tint); }
 .task input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--board); }
-.task button, .task .body { flex: 1; min-width: 0; border: 0; background: none; padding: 0; text-align: left; font-size: 14px; line-height: 1.35; display: flex; flex-direction: column; justify-content: flex-start; overflow-wrap: anywhere; }
-.task small { font-size: 12px; font-variant-numeric: tabular-nums; }
-.task.done .t { text-decoration: line-through; }
+.task .t { flex: 1; min-width: 0; border: 0; background: none; padding: 0; text-align: left; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
 .task.done { background: #e9ecea; color: var(--soft); }
+.task.done .t { text-decoration: line-through; }
+.daylist { display: none; }
 
 /* 管理人 */
 .tally { display: flex; flex-wrap: wrap; gap: 4px 24px; margin-right: auto; }
@@ -87,13 +84,6 @@ dialog { width: min(440px, calc(100vw - 24px)); border: 0; border-radius: 8px; p
 dialog::backdrop { background: rgb(20 40 32 / .5); }
 dialog form { display: grid; gap: 16px; padding: 20px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-legend { font-size: 14px; color: var(--soft); padding: 0 0 4px; }
-.pick { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
-.pick label { position: relative; display: grid; place-items: center; min-height: 44px; border: 1px solid #a9b6af; border-radius: 6px; }
-.pick input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
-.pick label:has(:checked) { background: var(--board); border-color: var(--board); color: #fff; }
-.pick label:has(:focus-visible) { outline: 3px solid #d99a1c; }
 .acts { display: flex; gap: 8px; }
 .acts .danger { margin-right: auto; }
 .acts:not(:has(.danger)) { justify-content: flex-end; }
@@ -106,17 +96,15 @@ legend { font-size: 14px; color: var(--soft); padding: 0 0 4px; }
   .bar { padding: 10px 12px; }
   .nav { order: 9; width: 100%; } .nav strong { flex: 1; }
   .tools p { width: 100%; }
-  .days { grid-template-columns: repeat(7, 1fr); }
-  .days .corner { display: none; }
-  .dayhead { cursor: pointer; min-height: 52px; padding: 6px 0; }
-  .dayhead:nth-child(2) { border-left: 0; }
-  .dayhead.today b::after { content: ""; }
-  .dayhead[aria-pressed=true] { background: var(--paper); color: var(--ink); }
-  .dayhead[aria-pressed=true].today b { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
-  .grid { grid-template-columns: 56px 1fr; }
-  .day:not(.shown) { display: none; }
-  .task input { width: 22px; height: 22px; }
-  .task button, .task .body { font-size: 16px; }
+  .cell { min-height: 58px; }
+  .cell .items { display: none; }
+  .date { flex: 1; flex-direction: column; justify-content: flex-start; gap: 2px; padding: 6px 0; }
+  .cell.picked { background: #dbe8e1; box-shadow: inset 0 0 0 2px var(--board); }
+  .daylist { display: grid; gap: 8px; margin-top: 20px; }
+  .daylist .btn { justify-self: start; }
+  .task { padding: 10px; gap: 10px; }
+  .task input { width: 24px; height: 24px; margin: 0; }
+  .task .t { font-size: 16px; }
   .person { grid-template-columns: 1fr auto; }
   .person ul { grid-column: 1 / -1; grid-row: 2; }
   .person .btn { grid-column: 1 / -1; justify-self: start; }
