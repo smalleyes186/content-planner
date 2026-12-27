@@ -44,6 +44,13 @@ main { max-width: 1240px; margin: 0 auto; padding: 20px; }
 .tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 16px; }
 .tools p { margin-right: auto; }
 
+/* 提醒 */
+.remind { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 16px; padding: 8px 16px; background: #fff6d6; border: 1px solid #e3cf85; border-radius: 6px; }
+.remind ul { flex: 1; min-width: 0; margin: 0; padding: 8px 0; list-style: none; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.remind .link { color: var(--ink); min-height: 0; padding: 2px 0; }
+.remind li .link { margin-left: 10px; }
+.remind > .link { padding: 8px 0; white-space: nowrap; }
+
 /* 月曆 */
 .sheet { background: var(--paper); border: 1px solid var(--board); border-radius: 6px; overflow: hidden; }
 .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--line); }
@@ -86,8 +93,21 @@ main { max-width: 1240px; margin: 0 auto; padding: 20px; }
 .person .head span { color: var(--soft); font-size: 14px; font-variant-numeric: tabular-nums; }
 .person .head .link { margin-left: auto; min-height: 32px; padding: 4px 0; }
 
+.extras { display: flex; flex-wrap: wrap; gap: 0 16px; padding-left: 9px; font-size: 14px; }
+.extras .link, .extras a { min-height: 32px; padding: 5px 0; color: var(--board); }
+
+/* 每人進度 */
+.progress { margin-top: 28px; }
+.progress .row { display: grid; grid-template-columns: 150px minmax(0, 1fr) 130px 130px; gap: 6px 20px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: center; font-variant-numeric: tabular-nums; }
+.progress .title { color: var(--soft); font-size: 14px; border-bottom: 2px solid var(--board); }
+.progress b { overflow-wrap: anywhere; }
+.goals { display: flex; flex-wrap: wrap; gap: 6px; }
+.goal { padding: 2px 9px; border-radius: 4px; background: var(--tint); }
+.goal.met { background: var(--board); color: #fff; }
+.four { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+
 /* 視窗 */
-dialog { width: min(440px, calc(100vw - 24px)); border: 0; border-radius: 8px; padding: 0; color: var(--ink); }
+dialog { max-height: calc(100dvh - 24px); overflow: auto; width: min(440px, calc(100vw - 24px)); border: 0; border-radius: 8px; padding: 0; color: var(--ink); }
 dialog::backdrop { background: rgb(20 40 32 / .5); }
 dialog form { display: grid; gap: 16px; padding: 20px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -122,4 +142,8 @@ fieldset > input { width: 100%; min-height: 46px; margin-top: 10px; padding: 0 1
   .task input, .task .mark { width: 24px; height: 24px; margin: 0; }
   .task .mark { line-height: 22px; font-size: 15px; }
   .daypanel .task .t { font-size: 16px; }
+  .progress .title { display: none; }
+  .progress .row { grid-template-columns: 1fr 1fr; }
+  .progress .row > b, .progress .goals { grid-column: 1 / -1; }
+  .progress [data-label]::before { content: attr(data-label) " "; color: var(--soft); }
 }
