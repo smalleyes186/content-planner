@@ -157,16 +157,10 @@ function taskRow(t, name) {
   const mine = t.member === data.me;
   const label = [name && h("b", { class: "who" }, name), t.title];
   return h("div", { class: `task${t.done ? " done" : ""}`, style: { "--tint": tint(t.title) } },
-    mine ? h("input", { type: "checkbox", checked: t.done, "aria-label": `完成：${t.title}`, onchange: async (e) => {
-      const box = e.target.getBoundingClientRect(), before = status.find((r) => r.id === data.me);
-      t.done = e.target.checked;
-      draw();
-      try {
-        await call("tt_done", { p_id: t.id, p_done: t.done });
-        await loadBoard();
-        if (t.done) celebrate(before, status.find((r) => r.id === data.me), { x: box.x + box.width / 2, y: box.y });
-      }
-      catch (x) { t.done = !t.done; if (me) draw(); toast(x.message); }
+    mine ? h("input", { type: "checkbox", checked: t.done, "aria-label": `完成：${t.title}`, onchange: (e) => {
+      const box = e.target.getBoundingClientRect(), at = { x: box.x + box.width / 2, y: box.y };
+      if (e.target.checked) { e.target.checked = false; finishDialog(t, at); } // 按下「完成」才算數
+      else guard(async () => { await call("tt_done", { p_id: t.id, p_done: false }); await loadBoard(); })().finally(() => me && draw());
     } }) : h("span", { class: "mark", role: "img", "aria-label": t.done ? "已完成" : "未完成" }, t.done ? "✓" : ""),
     mine ? h("button", { class: "t", onclick: () => editor(t) }, label) : h("span", { class: "t" }, label));
 }
@@ -206,6 +200,30 @@ function taskExtras(t) {
     toast(`「${t.title}」已移到明天`);
   }) }, "移到明天"));
   return out.length ? h("div", { class: "extras" }, out) : null;
+}
+
+// 打勾時跳出：貼成品連結，確認完成
+function finishDialog(t, at) {
+  const url = h("input", { type: "url", maxlength: 500, value: t.link || "", placeholder: "https://", inputmode: "url", autocomplete: "off" });
+  const err = h("p", { class: "error", role: "alert" });
+  const go = h("button", { class: "btn main" }, "完成");
+  const d = openDialog(h("form", { novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    go.disabled = true; err.textContent = "";
+    const before = status.find((r) => r.id === data.me);
+    try {
+      if (url.value.trim() !== (t.link || "")) await call("tt_link", { p_id: t.id, p_link: url.value });
+      await call("tt_done", { p_id: t.id, p_done: true });
+      d.close();
+      await loadBoard();
+      celebrate(before, status.find((r) => r.id === data.me), at);
+    } catch (x) { err.textContent = x.message; go.disabled = false; if (!d.isConnected) toast(x.message); }
+  } },
+    h("h2", {}, `完成「${t.title}」`),
+    h("label", { class: "field" }, "貼上成品連結", url),
+    h("p", { class: "muted" }, "貼文或影片的網址，大家都能點開看。沒有連結可以空著。"), err,
+    h("div", { class: "acts" }, h("button", { type: "button", class: "btn", onclick: () => d.close() }, "取消"), go)));
+  url.focus();
 }
 
 function linkEditor(t) {
