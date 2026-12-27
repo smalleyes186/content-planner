@@ -350,7 +350,7 @@ begin
      or exists (select 1 from jsonb_each_text(p_goals) where char_length(key) > 20 or value !~ '^[0-9]{1,2}$') then
     return json_build_object('error', '目標請填 0 到 99 的數字');
   end if;
-  update timetable.settings set goals = p_goals;
+  update timetable.settings set goals = p_goals where id;
   return json_build_object('ok', true);
 end $$;
 
@@ -360,7 +360,7 @@ language plpgsql security definer set search_path = '' as $$
 declare c text := encode(extensions.gen_random_bytes(8), 'hex');
 begin
   perform timetable.need_admin(p_token);
-  update timetable.settings set invite_code = c;
+  update timetable.settings set invite_code = c where id;
   return json_build_object('invite', c);
 end $$;
 
