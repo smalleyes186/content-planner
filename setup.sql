@@ -34,6 +34,8 @@ drop function if exists public.tt_week(text, date, uuid);
 drop function if exists public.tt_add(text, date[], int, int, text);
 drop function if exists public.tt_edit(text, uuid, date, int, int, text);
 drop function if exists public.tt_copy_week(text, date);
+drop function if exists public.tt_month(text, date, uuid);
+drop function if exists public.tt_admin_day(text, date);
 
 create index if not exists tasks_member_day on timetable.tasks (member_id, day);
 create index if not exists tasks_day on timetable.tasks (day);
@@ -156,21 +158,21 @@ create or replace function public.tt_logout(p_token text) returns void
 language sql security definer set search_path = '' as
 $$ delete from timetable.sessions where token_hash = timetable.hash_token(p_token) $$;
 
--- 夥伴只看得到自己；管理人可以指定看誰
-create or replace function public.tt_month(p_token text, p_month date, p_member uuid default null) returns json
+-- 全員共用的課表：登入的人都看得到所有人的事項；只有管理人拿得到邀請碼
+create or replace function public.tt_board(p_token text, p_month date) returns json
 language plpgsql stable security definer set search_path = '' as $$
 declare
   s timetable.sessions := timetable.session(p_token);
-  m uuid := coalesce(s.member_id, p_member);
   d1 date := date_trunc('month', p_month)::date;
 begin
   return json_build_object(
-    'name', (select name from timetable.members where id = m),
-    'tasks', coalesce((select json_agg(json_build_object('id', id, 'day', day, 'title', title, 'done', done)
-        order by day, created_at, title)
-      from timetable.tasks where member_id = m and day >= d1 and day < d1 + interval '1 month'), '[]'::json),
-    'titles', coalesce((select json_agg(title) from (select title from timetable.tasks
-        where member_id = m group by title order by max(day) desc, title limit 30) x), '[]'::json));
+    'me', s.member_id,
+    'invite', case when s.member_id is null then (select invite_code from timetable.settings) end,
+    'members', coalesce((select json_agg(json_build_object('id', id, 'name', name) order by created_at, name)
+      from timetable.members), '[]'::json),
+    'tasks', coalesce((select json_agg(json_build_object('id', id, 'member', member_id, 'day', day,
+        'title', title, 'done', done) order by day, created_at, title)
+      from timetable.tasks where day >= d1 and day < d1 + interval '1 month'), '[]'::json));
 end $$;
 
 -- 同一天已經有相同事項就不重複加
@@ -223,19 +225,6 @@ begin
   end if;
   perform timetable.note_attempt('admin', true);
   return json_build_object('token', timetable.new_session(null));
-end $$;
-
-create or replace function public.tt_admin_day(p_token text, p_day date) returns json
-language plpgsql stable security definer set search_path = '' as $$
-begin
-  perform timetable.need_admin(p_token);
-  return json_build_object(
-    'invite', (select invite_code from timetable.settings),
-    'members', coalesce((select json_agg(json_build_object('id', m.id, 'name', m.name, 'tasks',
-        coalesce((select json_agg(json_build_object('title', t.title, 'done', t.done)
-            order by t.created_at, t.title)
-          from timetable.tasks t where t.member_id = m.id and t.day = p_day), '[]'::json)) order by m.name)
-      from timetable.members m), '[]'::json));
 end $$;
 
 create or replace function public.tt_admin_reset(p_token text, p_member uuid, p_password text) returns json

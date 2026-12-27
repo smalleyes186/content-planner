@@ -2,7 +2,9 @@
 const cfg = window.TT_CONFIG || {};
 const app = document.getElementById("app");
 const WD = ["一", "二", "三", "四", "五", "六", "日"];
-const TINTS = ["#d8e8df", "#fbe6bd", "#d5e4f2", "#f6d9d3", "#e4def0", "#dfe7b8"];
+const KINDS = { 貼文: "#fbe6bd", 短影片: "#d5e4f2", 直播: "#f6d9d3", 長影片: "#dfe7b8" };
+const OTHER = "#e4def0";
+const CELL_MAX = 4; // 月曆一格最多列幾項，其餘看當天明細
 
 /* ---------- 小工具 ---------- */
 // 一律用 textContent 放文字，夥伴輸入的內容不會被當成網頁程式碼
@@ -23,7 +25,7 @@ const weekday = (d) => (new Date(d).getUTCDay() + 6) % 7; // 週一 = 0
 const monthOf = (d) => d.slice(0, 7) + "-01";
 const addMonths = (d, n) => new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1 + n, 1)).toISOString().slice(0, 10);
 const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8)}`;
-const tint = (s) => TINTS[[...s].reduce((a, c) => (a * 31 + c.codePointAt(0)) >>> 0, 7) % TINTS.length];
+const tint = (title) => KINDS[title] || OTHER;
 
 let toastTimer;
 function toast(msg) {
@@ -117,21 +119,27 @@ function gate(mode, message) {
   (admin || name.value ? pass : name).focus();
 }
 
-/* ---------- 課表（月曆） ---------- */
-let month, picked, data, viewing; // picked：選到的那一天；viewing：管理人正在看的夥伴
+/* ---------- 全員共用的課表 ---------- */
+let month, picked, data; // picked：選到的那一天
+let filter = ""; // 空字串代表全部夥伴，否則是夥伴的 id
 
-async function loadMonth() {
+async function loadBoard() {
   const m = month;
-  const d = await call("tt_month", { p_month: m, p_member: viewing?.id || null });
+  const d = await call("tt_board", { p_month: m });
   if (m !== month) return; // 已經切到別的月份
   data = d;
-  drawMonth();
+  if (filter && !d.members.some((x) => x.id === filter)) filter = "";
+  // 自己排最前面
+  d.members.sort((a, b) => (b.id === d.me) - (a.id === d.me));
+  const order = new Map(d.members.map((x, i) => [x.id, i]));
+  d.tasks.sort((a, b) => order.get(a.member) - order.get(b.member));
+  draw();
 }
 
 function openMonth(day) {
   month = monthOf(day);
   picked = day;
-  return loadMonth();
+  return loadBoard();
 }
 
 const daysIn = (m) => {
@@ -139,64 +147,91 @@ const daysIn = (m) => {
   return Array.from({ length: n }, (_, i) => addDays(m, i));
 };
 
-function taskRow(t, ro) {
+// 自己的事項可以打勾、點開修改；別人的只能看
+function taskRow(t, name) {
+  const mine = t.member === data.me;
+  const label = [name && h("b", { class: "who" }, name), t.title];
   return h("div", { class: `task${t.done ? " done" : ""}`, style: { "--tint": tint(t.title) } },
-    h("input", { type: "checkbox", checked: t.done, disabled: ro, "aria-label": `完成：${t.title}`, onchange: async (e) => {
+    mine ? h("input", { type: "checkbox", checked: t.done, "aria-label": `完成：${t.title}`, onchange: async (e) => {
       t.done = e.target.checked;
-      drawMonth();
+      draw();
       try { await call("tt_done", { p_id: t.id, p_done: t.done }); }
-      catch (x) { t.done = !t.done; if (me) drawMonth(); toast(x.message); }
-    } }),
-    ro ? h("span", { class: "t" }, t.title) : h("button", { class: "t", onclick: () => editor(t) }, t.title));
+      catch (x) { t.done = !t.done; if (me) draw(); toast(x.message); }
+    } }) : h("span", { class: "mark", role: "img", "aria-label": t.done ? "已完成" : "未完成" }, t.done ? "✓" : ""),
+    mine ? h("button", { class: "t", onclick: () => editor(t) }, label) : h("span", { class: "t" }, label));
 }
 
-function drawMonth() {
-  const ro = !!viewing;
+function dayPanel(shown) {
+  const people = data.members.filter((m) => !filter || m.id === filter)
+    .map((m) => ({ ...m, tasks: shown.filter((t) => t.day === picked && t.member === m.id) }))
+    .map((m) => ({ ...m, left: m.tasks.filter((t) => !t.done).length }));
+  const group = (title, cls, list) => list.length > 0 && h("section", { class: `group ${cls}` },
+    h("h3", {}, `${title}（${list.length} 人）`),
+    list.map((m) => h("div", { class: "person" },
+      h("div", { class: "head" },
+        h("b", {}, m.id === data.me ? `${m.name}（我）` : m.name),
+        m.tasks.length > 0 && h("span", {}, `${m.tasks.length - m.left}/${m.tasks.length}`),
+        me.admin && h("button", { class: "link", "aria-label": `${m.name}的設定`, onclick: () => memberMenu(m) }, "設定")),
+      m.tasks.map((t) => taskRow(t)))));
+  return h("aside", { class: "daypanel", "aria-label": "當天明細" },
+    h("h2", {}, `${picked === today() ? "今天 " : ""}${md(picked)}（${WD[weekday(picked)]}）`),
+    !me.admin && h("button", { class: "btn main", onclick: () => editor({ day: picked }) }, "在這天新增"),
+    group("還沒完成", "todo", people.filter((m) => m.left)),
+    group("沒有排事項", "", people.filter((m) => !m.tasks.length)),
+    group("全部完成", "", people.filter((m) => m.tasks.length && !m.left)));
+}
+
+function draw() {
   const now = today();
-  const by = (d) => data.tasks.filter((t) => t.day === d);
-  const doneN = data.tasks.filter((t) => t.done).length;
+  const names = new Map(data.members.map((m) => [m.id, m.name]));
+  const shown = data.tasks.filter((t) => !filter || t.member === filter);
+  const doneN = shown.filter((t) => t.done).length;
   const go = (n) => guard(() => {
-    const m = n ? addMonths(month, n) : monthOf(today());
-    return openMonth(m === monthOf(today()) ? today() : m);
+    const m = n ? addMonths(month, n) : monthOf(now);
+    return openMonth(m === monthOf(now) ? now : m);
   });
-  const list = by(picked);
+  const pick = (d) => { picked = d; draw(); };
+  const invite = `${location.origin}${location.pathname}#join=${data.invite}`;
 
   app.replaceChildren(
     h("header", { class: "top" }, h("div", { class: "bar" },
-      h("h1", {}, `${data.name || ""}的課表`),
+      h("h1", {}, me.admin ? "夥伴課表・管理" : "夥伴課表"),
       h("div", { class: "nav" },
         h("button", { class: "btn", "aria-label": "上個月", onclick: go(-1) }, "‹"),
         h("strong", {}, `${month.slice(0, 4)} 年 ${+month.slice(5, 7)} 月`),
         h("button", { class: "btn", "aria-label": "下個月", onclick: go(1) }, "›"),
         h("button", { class: "btn", onclick: go(0) }, "今天")),
-      ro ? h("button", { class: "btn", onclick: guard(loadAdmin) }, "回到總覽")
-         : h("button", { class: "link", onclick: logout }, "登出"))),
+      h("span", { class: "whoami" }, names.get(data.me) || ""),
+      h("button", { class: "link", onclick: logout }, "登出"))),
     h("main", {},
       h("div", { class: "tools" },
-        h("p", {}, data.tasks.length ? `這個月完成 ${doneN} / ${data.tasks.length} 項`
-          : ro ? "這個月還沒排。" : "這個月還沒排。點日期就能新增要做的事。"),
-        !ro && h("button", { class: "btn main", onclick: () => editor({ day: picked }) }, "新增事項")),
-      h("div", { class: "sheet" },
-        h("div", { class: "week head" }, WD.map((w) => h("span", {}, w))),
-        h("div", { class: "week" },
-          Array.from({ length: weekday(month) }, () => h("div", { class: "cell off" })),
-          daysIn(month).map((d) => {
-            const ts = by(d), left = ts.filter((t) => !t.done).length;
-            return h("div", { class: `cell${d === now ? " today" : ""}${d === picked ? " picked" : ""}` },
-              h("button", { class: "date", "aria-label": `${md(d)} 週${WD[weekday(d)]}，${ts.length} 項${ro ? "" : "，新增事項"}`,
-                onclick: () => {
-                  const phone = matchMedia("(max-width: 760px)").matches;
-                  picked = d; drawMonth();
-                  if (!ro && !phone) editor({ day: d });
-                } },
-                h("b", {}, String(+d.slice(8))),
-                ts.length ? h("small", { class: left ? "" : "ok" }, left ? `${ts.length - left}/${ts.length}` : "✓") : null),
-              h("div", { class: "items" }, ts.map((t) => taskRow(t, ro))));
-          }))),
-      h("section", { class: "daylist" },
-        h("h2", {}, `${md(picked)}（${WD[weekday(picked)]}）`),
-        list.length ? list.map((t) => taskRow(t, ro)) : h("p", { class: "muted" }, "這天還沒有事項。"),
-        !ro && h("button", { class: "btn", onclick: () => editor({ day: picked }) }, "在這天新增"))));
+        h("select", { class: "filter", "aria-label": "看誰的課表", onchange: (e) => { filter = e.target.value; draw(); } },
+          h("option", { value: "" }, `全部夥伴（${data.members.length}）`),
+          data.members.map((m) => h("option", { value: m.id, selected: m.id === filter }, m.id === data.me ? `只看我的（${m.name}）` : m.name))),
+        h("p", {}, shown.length ? `這個月完成 ${doneN} / ${shown.length} 項`
+          : data.members.length ? "這個月還沒有人排。" : "還沒有夥伴加入。複製邀請連結，貼給夥伴就可以開始。"),
+        me.admin ? h("button", { class: "btn main", onclick: async () => {
+          try { await navigator.clipboard.writeText(invite); toast("邀請連結已複製，貼給夥伴就可以"); }
+          catch { prompt("複製這個連結給夥伴", invite); }
+        } }, "複製邀請連結")
+          : h("button", { class: "btn main", onclick: () => editor({ day: picked }) }, "新增事項")),
+      h("div", { class: "board" },
+        h("div", { class: "sheet" },
+          h("div", { class: "week head" }, WD.map((w) => h("span", {}, w))),
+          h("div", { class: "week" },
+            Array.from({ length: weekday(month) }, () => h("div", { class: "cell off" })),
+            daysIn(month).map((d) => {
+              const ts = shown.filter((t) => t.day === d), n = ts.filter((t) => t.done).length;
+              const cut = ts.length > CELL_MAX ? CELL_MAX - 1 : ts.length;
+              return h("div", { class: `cell${d === now ? " today" : ""}${d === picked ? " picked" : ""}` },
+                h("button", { class: "date", "aria-label": `${md(d)} 週${WD[weekday(d)]}，完成 ${n}，共 ${ts.length} 項`,
+                  "aria-pressed": String(d === picked), onclick: () => pick(d) },
+                  h("b", {}, String(+d.slice(8))),
+                  ts.length > 0 && h("small", { class: n === ts.length ? "ok" : null }, n === ts.length ? "✓" : `${n}/${ts.length}`)),
+                h("div", { class: "items" }, ts.slice(0, cut).map((t) => taskRow(t, names.get(t.member))),
+                  ts.length > cut && h("button", { class: "more", onclick: () => pick(d) }, `還有 ${ts.length - cut} 項`)));
+            }))),
+        dayPanel(shown))));
 }
 
 function openDialog(...kids) {
@@ -209,7 +244,14 @@ function openDialog(...kids) {
 
 function editor(t) {
   const isNew = !t.id;
-  const title = h("input", { required: true, maxlength: 60, value: t.title || "", list: "titles", placeholder: "例如：剪短影片", autocomplete: "off" });
+  const other = "其他";
+  const kinds = h("div", { class: "kinds" }, [...Object.keys(KINDS), other].map((k) => h("label", {}, k,
+    h("input", { type: "radio", name: "kind", value: k, required: true, checked: !isNew && k === (KINDS[t.title] ? t.title : other) }))));
+  const title = h("input", { maxlength: 60, value: KINDS[t.title] ? "" : t.title || "", placeholder: "自己打要做什麼", autocomplete: "off", "aria-label": "自己打要做什麼" });
+  const kind = () => kinds.querySelector(":checked")?.value;
+  const sync = () => { title.hidden = kind() !== other; title.required = !title.hidden; };
+  kinds.onchange = () => { sync(); if (!title.hidden) title.focus(); };
+  sync();
   const day = h("input", { type: "date", required: true, value: t.day });
   const repeat = h("select", {});
   // 重複只排到選定日期的那個月底
@@ -233,15 +275,15 @@ function editor(t) {
   };
   const d = openDialog(h("form", { onsubmit: async (ev) => {
     ev.preventDefault();
-    if (!title.value.trim()) return (err.textContent = "請填要做什麼");
-    const n = await run(() => isNew ? call("tt_add", { p_days: chosen(), p_title: title.value })
-      : call("tt_edit", { p_id: t.id, p_day: day.value, p_title: title.value }), day.value)();
+    const text = kind() === other ? title.value : kind();
+    if (!text.trim()) return (err.textContent = "請填要做什麼");
+    const n = await run(() => isNew ? call("tt_add", { p_days: chosen(), p_title: text })
+      : call("tt_edit", { p_id: t.id, p_day: day.value, p_title: text }), day.value)();
     if (isNew && n > 1) toast(`已排好 ${n} 天`);
     if (isNew && n === 0) toast("這天已經有一樣的事項了");
   } },
     h("h2", {}, isNew ? "新增事項" : "修改事項"),
-    h("label", { class: "field" }, "要做什麼", title),
-    h("datalist", { id: "titles" }, data.titles.map((x) => h("option", { value: x }))),
+    h("fieldset", {}, h("legend", {}, "要做什麼"), kinds, title),
     h("label", { class: "field" }, "哪一天", day),
     isNew && h("label", { class: "field" }, "重複", repeat),
     err,
@@ -250,59 +292,9 @@ function editor(t) {
         if (confirm(`刪除「${t.title}」？`)) run(() => call("tt_delete", { p_id: t.id }))();
       } }, "刪除"),
       h("button", { type: "button", class: "btn", onclick: () => d.close() }, "取消"), save)));
-  title.focus();
 }
 
 /* ---------- 管理人 ---------- */
-let adminDay;
-
-async function loadAdmin() {
-  viewing = null;
-  const day = adminDay;
-  const r = await call("tt_admin_day", { p_day: day });
-  if (day === adminDay && !viewing) drawAdmin(r);
-}
-
-function drawAdmin(r) {
-  const isToday = adminDay === today();
-  const left = (m) => m.tasks.filter((t) => !t.done).length;
-  const todo = r.members.filter((m) => left(m)).sort((a, b) => left(b) - left(a));
-  const none = r.members.filter((m) => !m.tasks.length);
-  const done = r.members.filter((m) => m.tasks.length && !left(m));
-  const go = (n) => guard(async () => { adminDay = n ? addDays(adminDay, n) : today(); await loadAdmin(); });
-  const invite = `${location.origin}${location.pathname}#join=${r.invite}`;
-
-  const person = (m) => h("div", { class: "person" },
-    h("span", { class: "name" }, m.name),
-    h("span", { class: "count" }, m.tasks.length ? `完成 ${m.tasks.length - left(m)} / ${m.tasks.length}` : "沒有事項"),
-    h("ul", {}, m.tasks.map((t) => h("li", { class: t.done ? "done" : null }, t.title))),
-    h("button", { class: "btn", "aria-label": `${m.name}的課表`, onclick: () => memberMenu(m) }, "課表與設定"));
-  const group = (title, list, cls = "") => list.length &&
-    h("section", { class: `group ${cls}` }, h("h2", {}, `${title}（${list.length}）`), list.map(person));
-
-  app.replaceChildren(
-    h("header", { class: "top" }, h("div", { class: "bar" },
-      h("h1", {}, "夥伴課表・總覽"),
-      h("div", { class: "nav" },
-        h("button", { class: "btn", "aria-label": "前一天", onclick: go(-1) }, "‹"),
-        h("strong", {}, `${isToday ? "今天 " : ""}${md(adminDay)}（${WD[weekday(adminDay)]}）`),
-        h("button", { class: "btn", "aria-label": "後一天", onclick: go(1) }, "›"),
-        !isToday && h("button", { class: "btn", onclick: go(0) }, "今天")),
-      h("button", { class: "link", onclick: logout }, "登出"))),
-    h("main", {},
-      h("div", { class: "tools" },
-        h("div", { class: "tally" },
-          h("span", {}, "還沒完成 ", h("b", {}, String(todo.length))),
-          h("span", {}, "全部完成 ", h("b", {}, String(done.length))),
-          h("span", {}, "沒排課表 ", h("b", {}, String(none.length)))),
-        h("button", { class: "btn main", onclick: async () => {
-          try { await navigator.clipboard.writeText(invite); toast("邀請連結已複製，貼給夥伴就可以"); }
-          catch { prompt("複製這個連結給夥伴", invite); }
-        } }, "複製邀請連結")),
-      !r.members.length && h("p", {}, "還沒有夥伴加入。複製邀請連結，貼給夥伴就可以開始。"),
-      group("還沒完成", todo, "todo") || null, group("沒排課表", none) || null, group("全部完成", done) || null));
-}
-
 function memberMenu(m) {
   const pass = h("input", { minlength: 6, required: true, autocomplete: "off" });
   const err = h("p", { class: "error", role: "alert" });
@@ -314,17 +306,12 @@ function memberMenu(m) {
     } catch (x) { err.textContent = x.message; }
   } },
     h("h2", {}, m.name),
-    h("button", { type: "button", class: "btn main", onclick: guard(async () => {
-      d.close();
-      viewing = m;
-      await openMonth(adminDay);
-    }) }, "看整個月的課表"),
-    h("label", { class: "field" }, "忘記密碼時，幫他設一組新的（至少 6 個字）", pass), err,
+    h("label", { class: "field" }, "忘記密碼時，設一組新的（至少 6 個字）", pass), err,
     h("div", { class: "acts" },
       h("button", { type: "button", class: "btn danger", onclick: guard(async () => {
-        if (!confirm(`移除「${m.name}」？他的課表會一起刪除，無法復原。`)) return;
+        if (!confirm(`移除「${m.name}」？這個人排的事項會一起刪除，無法復原。`)) return;
         await call("tt_admin_remove", { p_member: m.id });
-        d.close(); await loadAdmin();
+        d.close(); await loadBoard();
       }) }, "移除夥伴"),
       h("button", { type: "button", class: "btn", onclick: () => d.close() }, "關閉"),
       h("button", { class: "btn" }, "重設密碼"))));
@@ -333,8 +320,8 @@ function memberMenu(m) {
 /* ---------- 啟動 ---------- */
 async function start() {
   try {
-    if (me.admin) { adminDay = today(); await loadAdmin(); }
-    else { viewing = null; await openMonth(today()); }
+    filter = "";
+    await openMonth(today());
   } catch (x) {
     if (me) app.replaceChildren(h("div", { class: "gate" }, h("h1", {}, "夥伴課表"),
       h("form", { onsubmit: (e) => { e.preventDefault(); start(); } }, h("p", {}, x.message), h("button", { class: "btn main" }, "再試一次"))));
@@ -343,7 +330,7 @@ async function start() {
 // 每分鐘及切回畫面時更新，不打斷正在填寫的視窗
 function refresh() {
   if (!me || document.hidden || document.querySelector("dialog") || !app.querySelector("main")) return;
-  (me.admin && !viewing ? loadAdmin() : loadMonth()).catch(() => {});
+  loadBoard().catch(() => {});
 }
 setInterval(refresh, 60000);
 document.addEventListener("visibilitychange", refresh);
