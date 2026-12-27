@@ -2,8 +2,8 @@
 const cfg = window.TT_CONFIG || {};
 const app = document.getElementById("app");
 const WD = ["一", "二", "三", "四", "五", "六", "日"];
-const KINDS = { 貼文: "#fbe6bd", 短影片: "#d5e4f2", 直播: "#f6d9d3", 長影片: "#dfe7b8" };
-const OTHER = "#e4def0";
+const KINDS = { 貼文: "#f7e017", 短影片: "#25dfe6", 直播: "#ff5c97", 長影片: "#a99bff" };
+const OTHER = "#93a4b8";
 const CELL_MAX = 4; // 月曆一格最多列幾項，其餘看當天明細
 
 /* ---------- 小工具 ---------- */
@@ -110,11 +110,14 @@ function gate(mode, message) {
     err, go,
     mode === "login" && !code && h("p", { class: "muted" }, "第一次使用？請打開管理人給你的邀請連結。忘記密碼請找管理人重設。"));
   app.replaceChildren(h("div", { class: "gate" },
+    h("p", { class: "tag" }, "E-RISE"),
     h("h1", {}, admin ? "E-Rise 工作表・管理" : "E-Rise 工作表"), form,
     h("div", { class: "foot" },
       h("button", { class: "link", onclick: () => gate(mode === "login" && code ? "join" : "login") },
         mode === "login" ? (code ? "第一次使用，建立帳號" : "") : "已經有帳號，登入"),
       !admin && h("button", { class: "link", onclick: () => gate("admin") }, "管理人入口"))));
+  app.append(h("div", { class: "skyline", "aria-hidden": "true" }, h("div", { class: "towers" },
+    [22, 38, 30, 52, 44, 66, 58, 92].map((x, i) => h("i", { class: i % 3 ? "" : "lit", style: { height: `${x}%` } })))));
   for (const b of app.querySelectorAll(".foot .link")) if (!b.textContent) b.remove();
   (admin || name.value ? pass : name).focus();
 }
@@ -155,9 +158,14 @@ function taskRow(t, name) {
   const label = [name && h("b", { class: "who" }, name), t.title];
   return h("div", { class: `task${t.done ? " done" : ""}`, style: { "--tint": tint(t.title) } },
     mine ? h("input", { type: "checkbox", checked: t.done, "aria-label": `完成：${t.title}`, onchange: async (e) => {
+      const box = e.target.getBoundingClientRect(), before = status.find((r) => r.id === data.me);
       t.done = e.target.checked;
       draw();
-      try { await call("tt_done", { p_id: t.id, p_done: t.done }); await loadBoard(); }
+      try {
+        await call("tt_done", { p_id: t.id, p_done: t.done });
+        await loadBoard();
+        if (t.done) celebrate(before, status.find((r) => r.id === data.me), { x: box.x + box.width / 2, y: box.y });
+      }
       catch (x) { t.done = !t.done; if (me) draw(); toast(x.message); }
     } }) : h("span", { class: "mark", role: "img", "aria-label": t.done ? "已完成" : "未完成" }, t.done ? "✓" : ""),
     mine ? h("button", { class: "t", onclick: () => editor(t) }, label) : h("span", { class: "t" }, label));
@@ -226,13 +234,174 @@ function progress() {
     h("p", { class: "muted" }, "完成率算到今天為止；目標從週一算到週日。"),
     h("div", { class: "row title", "aria-hidden": "true" }, h("span", {}, "夥伴"), h("span", {}, "這週目標"), h("span", {}, "這週完成率"), h("span", {}, "本月完成率")),
     list.map((m) => h("div", { class: "row" },
-      h("b", {}, m.id === data.me ? `${m.name}（我）` : m.name),
+      h("div", {}, h("b", {}, m.id === data.me ? `${m.name}（我）` : m.name),
+        h("small", {}, `LV.${levelOf(m.xp || 0)} ${rankOf(levelOf(m.xp || 0))}${streaks(m.clears || []).now ? `・連破 ${streaks(m.clears).now} 週` : ""}`)),
       h("span", { class: "goals" }, goals.length ? goals.map((k) => {
         const n = m.week_kinds?.[k] || 0, g = +data.goals[k];
         return h("span", { class: `goal${n >= g ? " met" : ""}`, style: { "--tint": tint(k) } }, `${k} ${n}/${g}${n >= g ? " ✓" : `，差 ${g - n}`}`);
       }) : "沒有設定目標"),
       h("span", { "data-label": "這週" }, rate(m.week_done, m.week_due)),
       h("span", { "data-label": "本月" }, rate(m.month_done, m.month_due)))));
+}
+
+/* ---------- 破關 ---------- */
+// 升到第 n 級需要的累計經驗值：0、50、150、300、500…
+const needFor = (lv) => 25 * lv * (lv - 1);
+function levelOf(xp) {
+  let lv = 1;
+  while (xp >= needFor(lv + 1)) lv++;
+  return lv;
+}
+const RANKS = [[1, "街區新人"], [2, "霓虹跑者"], [4, "夜城行動員"], [7, "高樓攻略者"], [11, "天際傳說"]];
+const rankOf = (lv) => RANKS.filter(([n]) => lv >= n).pop()[1];
+
+function streaks(clears) {
+  const set = new Set(clears), w = addDays(today(), -weekday(today()));
+  let now = 0, best = 0;
+  // 這週還沒破關不算中斷，從上週往回數
+  for (let d = set.has(w) ? w : addDays(w, -7); set.has(d); d = addDays(d, -7)) now++;
+  for (const c of set) {
+    if (set.has(addDays(c, -7))) continue;
+    let n = 0;
+    for (let d = c; set.has(d); d = addDays(d, 7)) n++;
+    best = Math.max(best, n);
+  }
+  return { now, best };
+}
+
+// 某人這週的關卡進度
+function stage(r) {
+  const goals = Object.keys(KINDS).map((k) => [k, +data.goals[k] || 0]).filter(([, g]) => g > 0);
+  const total = goals.reduce((a, [, g]) => a + g, 0);
+  const got = goals.reduce((a, [k, g]) => a + Math.min(g, r?.week_kinds?.[k] || 0), 0);
+  return { goals, total, got, left: total - got, cleared: total > 0 && got === total };
+}
+
+const BADGES = [
+  ["起", "第一步", "完成第 1 件事", (r) => r.total_done >= 1],
+  ["破", "初次破關", "達成 1 次每週目標", (r) => r.clears.length >= 1],
+  ["連", "三連破", "連續 3 週破關", (r) => streaks(r.clears).best >= 3],
+  ["全", "全頻道", "貼文、短影片、直播、長影片都完成過", (r) => r.kinds_done >= 4],
+  ["證", "有圖有真相", "附上 10 個成品連結", (r) => r.links >= 10],
+  ["百", "百件達人", "完成 100 件事", (r) => r.total_done >= 100],
+];
+const badgeRow = ([mark, name, how, test], r) => h("li", { class: test(r) ? "badge on" : "badge" },
+  h("span", { class: "emblem", "aria-hidden": "true" }, mark),
+  h("div", {}, h("b", {}, name), h("small", {}, `${test(r) ? "已取得・" : ""}${how}`)));
+
+function badgeDialog(r) {
+  const d = openDialog(h("div", { class: "pad" }, h("h2", {}, `${r.name}的徽章`),
+    h("ul", { class: "badges" }, BADGES.map((b) => badgeRow(b, r))),
+    h("p", { class: "muted" }, "經驗值：貼文 10、短影片 20、直播 30、長影片 40、其他 5。"),
+    h("button", { class: "btn main", onclick: () => d.close() }, "關閉")));
+}
+
+// 中文名字取最後一個字，其他取第一個字
+const initial = (name) => { const c = [...name]; return /\p{Script=Han}/u.test(c.at(-1)) ? c.at(-1) : c[0].toUpperCase(); };
+let lastStep = new Map(); // 每個人上次站在第幾棟，用來做移動動畫
+
+function city() {
+  const total = stage().total, n = Math.min(10, total || 5);
+  const height = (i) => 13 + 57 * Math.pow(i / n, 1.25);
+  const people = status.map((r) => {
+    const s = stage(r);
+    const p = total ? s.got / total : r.this_total ? r.week_done / r.this_total : 0;
+    return { r, step: Math.floor(p * n + 1e-6) };
+  }).sort((a, b) => (b.r.id === data.me) - (a.r.id === data.me));
+  const roofs = Array.from({ length: n + 1 }, (_, i) => people.filter((p) => p.step === i));
+  const mine = people.find((p) => p.r.id === data.me)?.step ?? -1;
+  const place = (el, step) => {
+    el.style.left = `calc(${((step + 0.5) * 100) / (n + 1)}% + ${el.dataset.dx} * var(--gap))`;
+    el.style.bottom = `${height(step)}%`;
+  };
+  const tokens = [];
+  roofs.forEach((list, step) => {
+    const show = list.slice(0, list.length > 4 ? 3 : 4), more = list.length - show.length;
+    const count = show.length + (more ? 1 : 0);
+    const put = (label, title, cls, from, k) => {
+      const el = h("span", { class: `runner ${cls}`, title, "data-dx": k - (count - 1) / 2 }, label);
+      place(el, from);
+      if (from !== step) requestAnimationFrame(() => requestAnimationFrame(() => place(el, step)));
+      tokens.push(el);
+    };
+    show.forEach(({ r }, k) => put(initial(r.name), `${r.name}：第 ${step} 棟，共 ${n} 棟`, r.id === data.me ? "me" : "", Math.min(n, lastStep.get(r.id) ?? step), k));
+    if (more) put(`+${more}`, list.slice(3).map((x) => x.r.name).join("、"), "more", step, count - 1);
+  });
+  lastStep = new Map(people.map((p) => [p.r.id, p.step]));
+  return h("div", { class: "city", role: "img", "aria-label": `關卡地圖，共 ${n} 棟，${roofs[n].length} 人到頂` },
+    h("div", { class: "far" }),
+    h("div", { class: "towers" }, roofs.map((_, i) => h("i", { class: `${i <= mine ? "lit" : ""}${i === n ? " goal" : ""}`, style: { height: `${height(i)}%` } },
+      i === n ? h("em", {}, "破關") : null))),
+    tokens);
+}
+
+function hero() {
+  const r = status.find((x) => x.id === data.me);
+  const all = status.map((x) => stage(x)), cleared = all.filter((x) => x.cleared).length;
+  const team = status.length ? `全隊 ${cleared}/${status.length} 人破關` : "等夥伴加入";
+  let body;
+  if (r) {
+    const s = stage(r), lv = levelOf(r.xp), a = needFor(lv), b = needFor(lv + 1), run = streaks(r.clears).now;
+    body = [
+      h("p", { class: "big" }, !s.total ? "這週還沒設關卡" : s.cleared ? "這週破關了！" : `再 ${s.left} 步破關`),
+      h("ul", { class: "quests" }, s.goals.map(([k, g]) => {
+        const got = Math.min(g, r.week_kinds?.[k] || 0);
+        return h("li", { style: { "--tint": tint(k) }, "aria-label": `${k} 完成 ${got}，目標 ${g}` }, h("span", {}, k),
+          g <= 10 ? h("span", { class: "pips", "aria-hidden": "true" }, Array.from({ length: g }, (_, i) => h("i", { class: i < got ? "on" : null }))) : `${got}/${g}`);
+      })),
+      h("div", { class: "level" },
+        h("b", {}, `LV.${lv}`), h("span", {}, rankOf(lv)),
+        h("div", { class: "xp", role: "progressbar", "aria-label": "經驗值", "aria-valuemin": a, "aria-valuemax": b, "aria-valuenow": r.xp },
+          h("i", { style: { width: `${(100 * (r.xp - a)) / (b - a)}%` } })),
+        h("small", {}, `再 ${b - r.xp} XP 升級`)),
+      h("div", { class: "meta" },
+        h("span", {}, run ? `連續破關 ${run} 週` : "還沒有連續破關"), h("span", {}, team),
+        h("button", { class: "link", onclick: () => badgeDialog(r) }, `徽章 ${BADGES.filter((x) => x[3](r)).length}/${BADGES.length}`)),
+    ];
+  } else {
+    body = [h("p", { class: "big" }, team), h("p", { class: "meta" }, stage().total
+      ? `這週關卡：${stage().goals.map(([k, g]) => `${k} ${g}`).join("、")}` : "還沒設定每週目標，按「目標、備份與連結」設定。")];
+  }
+  return h("section", { class: "hero", "aria-label": "本週關卡" }, h("div", { class: "hud" }, body), city());
+}
+
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+function burst(x, y, label, big) {
+  const host = document.querySelector("dialog[open]") || document.body; // 視窗在最上層，火花要放進去才看得到
+  const gone = (el, frames, opt) => { host.append(el); el.animate(frames, { fill: "forwards", ...opt }).onfinish = () => el.remove(); };
+  if (label) {
+    const el = h("span", { class: "gain", style: { left: `${Math.min(innerWidth - 90, Math.max(8, x - 20))}px`, top: `${y - 20}px` } }, label);
+    gone(el, calm() ? [{ opacity: 1 }, { opacity: 0 }] : [{ transform: "none", opacity: 1 }, { transform: "translateY(-54px)", opacity: 1, offset: 0.7 }, { transform: "translateY(-64px)", opacity: 0 }], { duration: 1200, easing: "ease-out" });
+  }
+  if (calm()) return;
+  const colors = Object.values(KINDS);
+  for (let i = 0; i < (big ? 90 : 18); i++) {
+    const a = Math.random() * Math.PI * 2, v = (big ? 380 : 90) * (0.35 + Math.random());
+    const el = h("span", { class: "bit", style: { left: `${x}px`, top: `${y}px`, background: colors[i % 4], width: `${3 + Math.random() * 10}px` } });
+    gone(el, [{ transform: "none", opacity: 1 }, { transform: `translate(${Math.cos(a) * v}px, ${Math.sin(a) * v + (big ? 160 : 30)}px)`, opacity: 0 }],
+      { duration: (big ? 1500 : 700) * (0.6 + Math.random() * 0.6), easing: "cubic-bezier(.1,.7,.3,1)" });
+  }
+}
+
+// 比較完成前後的狀態，決定要不要慶祝
+function celebrate(before, after, at) {
+  if (!before || !after) return;
+  const gain = after.xp - before.xp, lv = levelOf(after.xp), up = lv > levelOf(before.xp);
+  const fresh = BADGES.filter((b) => !b[3](before) && b[3](after));
+  const win = after.clears.find((c) => !before.clears.includes(c));
+  const spark = () => gain > 0 && burst(at.x, at.y, `+${gain} XP`);
+  if (!win && !up && !fresh.length) return spark();
+  const run = streaks(after.clears).now;
+  const thisWeek = win === addDays(today(), -weekday(today()));
+  const title = win ? "破關" : up ? "升級" : "新徽章";
+  const d = openDialog(h("div", { class: "pad win" },
+    h("p", { class: "glitch", "data-text": title }, title),
+    win && h("p", {}, `${thisWeek ? "這週" : `${md(win)} 那週`}的目標全部達成。${thisWeek && run > 1 ? `已經連續 ${run} 週破關。` : ""}`),
+    up && h("p", {}, `升到 LV.${lv}，${rankOf(lv)}`),
+    fresh.length > 0 && h("ul", { class: "badges" }, fresh.map((b) => badgeRow(b, after))),
+    h("button", { class: "btn main", onclick: () => d.close() }, "繼續")));
+  spark();
+  if (win) burst(innerWidth / 2, innerHeight / 2, "", true);
 }
 
 function dayPanel(shown) {
@@ -277,6 +446,7 @@ function draw() {
         h("button", { class: "btn", onclick: go(0) }, "今天")),
       h("span", { class: "whoami" }, names.get(data.me) || ""),
       h("button", { class: "link", onclick: logout }, "登出"))),
+    hero(),
     h("main", {},
       reminderBar() || "",
       h("div", { class: "tools" },
@@ -313,7 +483,8 @@ function draw() {
                   ts.length > 0 && h("small", { class: n === ts.length ? "ok" : null }, n === ts.length ? "✓" : `${n}/${ts.length}`)),
                 h("div", { class: "items" }, ts.slice(0, cut).map((t) => taskRow(t, names.get(t.member))),
                   ts.length > cut && h("button", { class: "more", onclick: () => pick(d) }, `還有 ${ts.length - cut} 項`)));
-            }))),
+            }),
+            Array.from({ length: (7 - ((weekday(month) + daysIn(month).length) % 7)) % 7 }, () => h("div", { class: "cell off" })))),
         dayPanel(shown)),
       progress() || ""));
 }

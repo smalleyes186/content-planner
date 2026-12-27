@@ -42,6 +42,12 @@ drop function if exists public.tt_admin_day(text, date);
 
 create index if not exists tasks_member_day on timetable.tasks (member_id, day);
 create index if not exists tasks_day on timetable.tasks (day);
+-- 破關紀錄：某人在某週（週一日期）達成當時的每週目標。之後調整目標，舊紀錄不受影響
+create table if not exists timetable.clears (
+  member_id uuid not null references timetable.members on delete cascade,
+  week date not null,
+  primary key (member_id, week)
+);
 create table if not exists timetable.sessions (
   token_hash bytea primary key,
   member_id uuid references timetable.members on delete cascade, -- 空值代表管理人
@@ -114,6 +120,40 @@ end $$;
 create or replace function timetable.tidy(t text) returns text
 language sql immutable set search_path = '' as
 $$ select btrim(regexp_replace(coalesce(t, ''), '\s+', ' ', 'g')) $$;
+
+create or replace function timetable.settle(p_member uuid, p_week date) returns void
+language plpgsql set search_path = '' as $$
+declare ok boolean;
+begin
+  select coalesce(bool_and((select count(*) from timetable.tasks t where t.member_id = p_member and t.done
+      and t.title = g.key and t.day >= p_week and t.day < p_week + 7) >= g.value::int), false) into ok
+    from timetable.settings s, jsonb_each_text(s.goals) g where g.value::int > 0;
+  if ok then
+    insert into timetable.clears select id, p_week from timetable.members where id = p_member on conflict do nothing;
+  else
+    delete from timetable.clears where member_id = p_member and week = p_week;
+  end if;
+end $$;
+
+create or replace function timetable.on_task() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if tg_op <> 'INSERT' and old.done then
+    perform timetable.settle(old.member_id, date_trunc('week', old.day)::date);
+  end if;
+  if tg_op <> 'DELETE' and new.done then
+    perform timetable.settle(new.member_id, date_trunc('week', new.day)::date);
+  end if;
+  return null;
+end $$;
+drop trigger if exists settle on timetable.tasks;
+create trigger settle after insert or delete or update of done, day, title on timetable.tasks
+  for each row execute function timetable.on_task();
+
+-- 經驗值：越花時間的內容分數越高
+create or replace function timetable.xp(p_title text) returns int
+language sql immutable set search_path = '' as $$
+  select case p_title when '貼文' then 10 when '短影片' then 20 when '直播' then 30 when '長影片' then 40 else 5 end $$;
 
 -- ---------- 夥伴 ----------
 -- 名字已存在但密碼正確時，直接當成登入，不必重新設定
@@ -288,7 +328,7 @@ language plpgsql stable security definer set search_path = '' as $$
 declare w date := date_trunc('week', p_today)::date; mo date := date_trunc('month', p_today)::date;
 begin
   perform timetable.session(p_token);
-  return coalesce((select json_agg(x order by x.name) from (
+  return coalesce((select json_agg(to_jsonb(x) || to_jsonb(g) order by x.name) from (
     select m.id, m.name,
       count(t.id) filter (where t.day >= w - 7 and t.day < w and not t.done) as last_undone,
       min(t.day) filter (where t.day >= w - 7 and t.day < w and not t.done) as last_day,
@@ -304,7 +344,14 @@ begin
         where k.member_id = m.id and k.done and k.day >= w and k.day < w + 7 group by k.title) y) as week_kinds
     from timetable.members m
     left join timetable.tasks t on t.member_id = m.id and t.day >= least(w - 7, mo) and t.day < greatest(w + 14, (mo + interval '1 month')::date)
-    group by m.id, m.name) x), '[]'::json);
+    group by m.id, m.name) x
+    cross join lateral (select
+      coalesce(sum(timetable.xp(a.title)), 0) as xp,
+      count(*) as total_done,
+      count(a.link) as links,
+      count(distinct a.title) filter (where a.title in ('貼文', '短影片', '直播', '長影片')) as kinds_done,
+      (select coalesce(json_agg(c.week order by c.week desc), '[]') from timetable.clears c where c.member_id = x.id) as clears
+      from timetable.tasks a where a.member_id = x.id and a.done and a.day <= p_today) g), '[]'::json);
 end $$;
 
 -- ---------- 管理人 ----------
@@ -351,6 +398,8 @@ begin
     return json_build_object('error', '目標請填 0 到 99 的數字');
   end if;
   update timetable.settings set goals = p_goals where id;
+  -- 用新目標重算這一週，過去的破關紀錄保留
+  perform timetable.settle(id, date_trunc('week', now() at time zone 'Asia/Taipei')::date) from timetable.members;
   return json_build_object('ok', true);
 end $$;
 
@@ -386,6 +435,11 @@ begin
   end loop;
 end $$;
 notify pgrst, 'reload schema';
+
+-- 第一次升級時，補算已經完成的週
+select timetable.settle(member_id, week) from (
+  select distinct member_id, date_trunc('week', day)::date as week from timetable.tasks where done) x
+ where not exists (select 1 from timetable.clears);
 
 -- ---------- 產生管理密碼（邀請碼只在第一次產生） ----------
 delete from timetable.sessions where member_id is null;
