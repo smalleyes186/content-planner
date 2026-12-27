@@ -34,9 +34,21 @@ function toast(msg) {
   toastTimer = setTimeout(() => (document.getElementById("toast").textContent = ""), 4000);
 }
 
+// 管理頁（admin.html）和夥伴頁（index.html）分開登入，互不影響
+const ADMIN = document.documentElement.dataset.page === "admin";
+const TITLE = ADMIN ? "E-Rise 工作表・管理" : "E-Rise 工作表";
+const KEY = ADMIN ? "tt-admin" : "tt-session";
+// 以前兩種登入存在同一處，把舊的管理登入搬到管理頁用的位置
+try {
+  const old = localStorage.getItem("tt-session");
+  if (JSON.parse(old)?.admin) {
+    localStorage.setItem("tt-admin", old);
+    localStorage.removeItem("tt-session");
+  }
+} catch { /* 沒有舊資料 */ }
 const store = {
-  get: () => { try { return JSON.parse(localStorage.getItem("tt-session")); } catch { return null; } },
-  set: (v) => (v ? localStorage.setItem("tt-session", JSON.stringify(v)) : localStorage.removeItem("tt-session")),
+  get: () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } },
+  set: (v) => (v ? localStorage.setItem(KEY, JSON.stringify(v)) : localStorage.removeItem(KEY)),
 };
 let me = store.get();
 // 記住這台裝置上用過的帳號，登出後只要輸入密碼
@@ -82,7 +94,8 @@ const inviteCode = () => new URLSearchParams(location.hash.slice(1)).get("join")
 
 function gate(mode, message) {
   document.querySelector("dialog")?.remove();
-  const code = inviteCode();
+  const code = !ADMIN && inviteCode();
+  if (ADMIN) mode = "admin";
   mode ||= code && !lastName.get() ? "join" : "login";
   const join = mode === "join", admin = mode === "admin";
   const err = h("p", { class: "error", role: "alert" }, message || "");
@@ -111,14 +124,11 @@ function gate(mode, message) {
     mode === "login" && !code && h("p", { class: "muted" }, "第一次使用？請打開管理人給你的邀請連結。忘記密碼請找管理人重設。"));
   app.replaceChildren(h("div", { class: "gate" },
     h("p", { class: "tag" }, "E-RISE"),
-    h("h1", {}, admin ? "E-Rise 工作表・管理" : "E-Rise 工作表"), form,
-    h("div", { class: "foot" },
-      h("button", { class: "link", onclick: () => gate(mode === "login" && code ? "join" : "login") },
-        mode === "login" ? (code ? "第一次使用，建立帳號" : "") : "已經有帳號，登入"),
-      !admin && h("button", { class: "link", onclick: () => gate("admin") }, "管理人入口"))));
+    h("h1", {}, TITLE), form,
+    code && h("div", { class: "foot" },
+      h("button", { class: "link", onclick: () => gate(join ? "login" : "join") }, join ? "已經有帳號，登入" : "第一次使用，建立帳號"))));
   app.append(h("div", { class: "skyline", "aria-hidden": "true" }, h("div", { class: "towers" },
     [22, 38, 30, 52, 44, 66, 58, 92].map((x, i) => h("i", { class: i % 3 ? "" : "lit", style: { height: `${x}%` } })))));
-  for (const b of app.querySelectorAll(".foot .link")) if (!b.textContent) b.remove();
   (admin || name.value ? pass : name).focus();
 }
 
@@ -452,11 +462,11 @@ function draw() {
     return openMonth(m === monthOf(now) ? now : m);
   });
   const pick = (d) => { picked = d; draw(); };
-  const invite = `${location.origin}${location.pathname}#join=${data.invite}`;
+  const invite = `${new URL("./", location.href).href}#join=${data.invite}`;
 
   app.replaceChildren(
     h("header", { class: "top" }, h("div", { class: "bar" },
-      h("h1", {}, me.admin ? "E-Rise 工作表・管理" : "E-Rise 工作表"),
+      h("h1", {}, TITLE),
       h("div", { class: "nav" },
         h("button", { class: "btn", "aria-label": "上個月", onclick: go(-1) }, "‹"),
         h("strong", {}, `${month.slice(0, 4)} 年 ${+month.slice(5, 7)} 月`),
@@ -480,7 +490,7 @@ function draw() {
           await loadBoard();
           toast(n ? `已複製 ${n} 項到 ${to} 月` : `${from} 月沒有可以複製的事項`);
         }) }, "複製上個月"),
-        me.admin && h("button", { class: "btn", onclick: adminMenu }, "目標、備份與連結"),
+        me.admin && h("button", { class: "btn", onclick: adminMenu }, "管理設定"),
         me.admin ? h("button", { class: "btn main", onclick: async () => {
           try { await navigator.clipboard.writeText(invite); toast("邀請連結已複製，貼給夥伴就可以"); }
           catch { prompt("複製這個連結給夥伴", invite); }
@@ -580,6 +590,29 @@ function editor(t) {
 }
 
 /* ---------- 管理人 ---------- */
+function adminPassword() {
+  const field = (complete) => h("input", { type: "password", required: true, autocomplete: complete });
+  const old = field("current-password"), next = field("new-password"), again = field("new-password");
+  const err = h("p", { class: "error", role: "alert" }), go = h("button", { class: "btn main" }, "更換密碼");
+  const d = openDialog(h("form", { novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    err.textContent = next.value.length < 8 ? "新密碼至少 8 個字" : next.value !== again.value ? "兩次輸入的新密碼不一樣" : "";
+    if (err.textContent) return;
+    go.disabled = true;
+    try {
+      await call("tt_admin_password", { p_old: old.value, p_new: next.value });
+      d.close(); toast("管理密碼已更換，下次用新密碼登入");
+    } catch (x) { err.textContent = x.message; go.disabled = false; }
+  } },
+    h("h2", {}, "更換管理密碼"),
+    h("label", { class: "field" }, "目前的密碼", old),
+    h("label", { class: "field" }, "新密碼（至少 8 個字）", next),
+    h("label", { class: "field" }, "再輸入一次新密碼", again),
+    h("p", { class: "muted" }, "換好後，其他裝置上的管理登入都會登出。"), err,
+    h("div", { class: "acts" }, h("button", { type: "button", class: "btn", onclick: () => d.close() }, "取消"), go)));
+  old.focus();
+}
+
 function adminMenu() {
   const err = h("p", { class: "error", role: "alert" });
   const fields = Object.keys(KINDS).map((k) => [k, h("input", { type: "number", min: 0, max: 99, required: true, inputmode: "numeric", value: data.goals[k] || 0 })]);
@@ -602,6 +635,8 @@ function adminMenu() {
       await call("tt_admin_invite", {});
       d.close(); await loadBoard(); toast("已換新，請重新複製邀請連結");
     }) }, "換新連結，讓舊的失效"),
+    h("h2", {}, "管理密碼"),
+    h("button", { type: "button", class: "btn", onclick: () => { d.close(); adminPassword(); } }, "更換管理密碼"),
     h("button", { type: "button", class: "btn", onclick: () => d.close() }, "關閉")));
 }
 
@@ -645,7 +680,7 @@ async function start() {
     filter = ""; hideRemind = false;
     await openMonth(today());
   } catch (x) {
-    if (me) app.replaceChildren(h("div", { class: "gate" }, h("h1", {}, "E-Rise 工作表"),
+    if (me) app.replaceChildren(h("div", { class: "gate" }, h("h1", {}, TITLE),
       h("form", { onsubmit: (e) => { e.preventDefault(); start(); } }, h("p", {}, x.message), h("button", { class: "btn main" }, "再試一次"))));
   }
 }
@@ -658,6 +693,6 @@ setInterval(refresh, 60000);
 document.addEventListener("visibilitychange", refresh);
 addEventListener("hashchange", () => { if (!me) gate(); });
 
-if (!cfg.url || !cfg.key) app.append(h("div", { class: "gate" }, h("h1", {}, "E-Rise 工作表"), h("form", {}, h("p", {}, "課表還在設定中，請稍後再來。"))));
+if (!cfg.url || !cfg.key) app.append(h("div", { class: "gate" }, h("h1", {}, TITLE), h("form", {}, h("p", {}, "課表還在設定中，請稍後再來。"))));
 else if (me) start();
 else gate();

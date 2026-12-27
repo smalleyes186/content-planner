@@ -404,6 +404,26 @@ begin
 end $$;
 
 -- 換新的邀請碼，舊連結立刻失效；已經加入的人不受影響
+create or replace function public.tt_admin_password(p_token text, p_old text, p_new text) returns json
+language plpgsql security definer set search_path = '' as $$
+declare h text;
+begin
+  perform timetable.need_admin(p_token);
+  if timetable.locked('admin') then return json_build_object('error', '輸錯太多次，請 5 分鐘後再試'); end if;
+  if length(coalesce(p_new, '')) < 8 then return json_build_object('error', '新密碼至少 8 個字'); end if;
+  if octet_length(p_new) > 72 then return json_build_object('error', '新密碼太長了'); end if;
+  select admin_hash into h from timetable.settings;
+  if h is distinct from extensions.crypt(coalesce(p_old, ''), h) then
+    perform timetable.note_attempt('admin', false);
+    return json_build_object('error', '目前的密碼不對');
+  end if;
+  perform timetable.note_attempt('admin', true);
+  update timetable.settings set admin_hash = extensions.crypt(p_new, extensions.gen_salt('bf', 10)) where id;
+  -- 其他裝置上的管理登入一併失效
+  delete from timetable.sessions where member_id is null and token_hash <> timetable.hash_token(p_token);
+  return json_build_object('ok', true);
+end $$;
+
 create or replace function public.tt_admin_invite(p_token text) returns json
 language plpgsql security definer set search_path = '' as $$
 declare c text := encode(extensions.gen_random_bytes(8), 'hex');
