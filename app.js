@@ -110,7 +110,7 @@ function gate(mode, message) {
     err, go,
     mode === "login" && !code && h("p", { class: "muted" }, "第一次使用？請打開管理人給你的邀請連結。忘記密碼請找管理人重設。"));
   app.replaceChildren(h("div", { class: "gate" },
-    h("h1", {}, admin ? "夥伴課表・管理" : "夥伴課表"), form,
+    h("h1", {}, admin ? "E-Rise 工作表・管理" : "E-Rise 工作表"), form,
     h("div", { class: "foot" },
       h("button", { class: "link", onclick: () => gate(mode === "login" && code ? "join" : "login") },
         mode === "login" ? (code ? "第一次使用，建立帳號" : "") : "已經有帳號，登入"),
@@ -195,7 +195,7 @@ function draw() {
 
   app.replaceChildren(
     h("header", { class: "top" }, h("div", { class: "bar" },
-      h("h1", {}, me.admin ? "夥伴課表・管理" : "夥伴課表"),
+      h("h1", {}, me.admin ? "E-Rise 工作表・管理" : "E-Rise 工作表"),
       h("div", { class: "nav" },
         h("button", { class: "btn", "aria-label": "上個月", onclick: go(-1) }, "‹"),
         h("strong", {}, `${month.slice(0, 4)} 年 ${+month.slice(5, 7)} 月`),
@@ -323,7 +323,7 @@ async function start() {
     filter = "";
     await openMonth(today());
   } catch (x) {
-    if (me) app.replaceChildren(h("div", { class: "gate" }, h("h1", {}, "夥伴課表"),
+    if (me) app.replaceChildren(h("div", { class: "gate" }, h("h1", {}, "E-Rise 工作表"),
       h("form", { onsubmit: (e) => { e.preventDefault(); start(); } }, h("p", {}, x.message), h("button", { class: "btn main" }, "再試一次"))));
   }
 }
@@ -336,6 +336,6 @@ setInterval(refresh, 60000);
 document.addEventListener("visibilitychange", refresh);
 addEventListener("hashchange", () => { if (!me) gate(); });
 
-if (!cfg.url || !cfg.key) app.append(h("div", { class: "gate" }, h("h1", {}, "夥伴課表"), h("form", {}, h("p", {}, "課表還在設定中，請稍後再來。"))));
+if (!cfg.url || !cfg.key) app.append(h("div", { class: "gate" }, h("h1", {}, "E-Rise 工作表"), h("form", {}, h("p", {}, "課表還在設定中，請稍後再來。"))));
 else if (me) start();
 else gate();
